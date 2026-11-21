@@ -5,8 +5,8 @@ import uuid
 from pathlib import Path
 
 import httpx
-import pytest
 import pymysql
+import pytest
 from fastapi.testclient import TestClient
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
@@ -14,6 +14,7 @@ from mcp.client.streamable_http import streamable_http_client
 from app.config import Settings
 from app.delivery import DeliveryError, deliver, worker
 from app.main import create_app
+from app.mcp_access import issue
 from app.models import DomainUpdate, Message
 from app.store import ServiceError, Store
 from app.sync_domains import inventory
@@ -262,10 +263,16 @@ async def test_worker_retries_result_write_without_resending(monkeypatch, settin
 
 @pytest.mark.asyncio
 async def test_mcp_protocol(settings, store):
+    directory = settings.state_directory / "mcp-credentials"
+    directory.mkdir()
+    secret_file = settings.state_directory / "mcp-secret"
+    issue(directory, secret_file, "fixture", ["read", "delivery"])
+    settings.mcp_credentials_directory = directory
     app = create_app(settings)
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), headers={"Authorization": f"Bearer {KEY}"}
+            transport=httpx.ASGITransport(app=app),
+            headers={"Authorization": "Bearer " + secret_file.read_text().strip()},
         ) as http:
             async with streamable_http_client(
                 "http://testserver/mcp/", http_client=http

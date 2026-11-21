@@ -15,7 +15,20 @@ An accepted request returns HTTP 202 and a queue ID. Reuse an idempotency key to
 3. Copy `.env.example` to a private configuration file. Set a randomly generated API key, the public hostname and your SMTP relay settings. The API key permits sending, viewing and canceling messages, and configuring sender domains.
 4. Run `uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8893` behind a TLS proxy. Example systemd units and an Nginx location snippet are in `deploy/`. Adjust paths and identities to your installation. Enable only verified sender domains.
 
-Use `POST /v1/messages` for structured mail and `POST /v1/messages/raw` for MIME. Authenticate with `Authorization: Bearer <key>`. MCP is served at `/mcp/`. The Mailgun-compatible `/v3/<domain>/messages` endpoint also accepts Basic authentication with username `api` and the gateway key as the password.
+Use `POST /v1/messages` for structured mail and `POST /v1/messages/raw` for MIME. Authenticate with the REST key in `Authorization: Bearer <key>`. The Mailgun-compatible `/v3/<domain>/messages` endpoint also accepts Basic authentication with username `api` and the REST key as the password.
+
+### MCP access
+
+The `/mcp/` endpoint uses separate bearer credentials. The `read` scope can inspect delivery status, recent delivery metadata, and allowed domains. The `delivery` scope can queue and cancel mail. Issue one credential per client with only the scopes it needs.
+
+Set `MCP_CREDENTIALS_DIRECTORY` to an operator-owned, setgid directory (mode 2750) whose group is the HTTP service group. The service needs read access to the credential records. With no credential directory configured, MCP denies access. From the application environment, an authorized operator can issue a credential:
+
+```sh
+python -m app.mcp_access --directory /etc/vps-mail/mcp-credentials \
+  issue --label dashboard --scope read --secret-file /private/path/dashboard.token
+```
+
+The command writes the bearer to a new mode-0600 file and prints its credential ID. Keep the token in the client's secret store. The server stores only the digest-derived ID and metadata. To revoke that credential for subsequent requests, run `python -m app.mcp_access --directory /etc/vps-mail/mcp-credentials revoke <credential-id>`. Revocation takes effect without restarting the service.
 
 ## Local submissions and WordPress
 

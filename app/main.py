@@ -8,27 +8,30 @@ from typing import Annotated, Any
 
 from fastapi import FastAPI, Header, Query, Request
 from fastapi.responses import JSONResponse
-from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import ValidationError
 from pymysql import MySQLError
 
 from app.config import Settings
 from app.delivery import worker
+from app.mcp_access import ScopedMailMCP, request_scopes, scopes_for
 from app.models import DomainUpdate, Message, RawMessage
 from app.store import ServiceError, Store
 
 
 class AuthAndLimits:
-    def __init__(self, app, key):
+    def __init__(self, app, key, mcp_directory):
         self.app = app
         self.key = key
+        self.mcp_directory = mcp_directory
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         headers = dict(scope["headers"])
         response = None
+        permissions = frozenset()
+        is_mcp = scope["path"] == "/mcp" or scope["path"].startswith("/mcp/")
         if scope["path"] != "/healthz":
             raw = headers.get(b"authorization", b"").decode("latin1")
             candidate = raw[7:] if raw.lower().startswith("bearer ") else ""
@@ -40,7 +43,12 @@ class AuthAndLimits:
                     candidate = password if username == "api" else ""
                 except (ValueError, UnicodeError):
                     pass
-            if not secrets.compare_digest(candidate.encode(), self.key.encode()):
+            if is_mcp:
+                permissions = scopes_for(self.mcp_directory, candidate)
+                authorized = bool(permissions)
+            else:
+                authorized = secrets.compare_digest(candidate.encode(), self.key.encode())
+            if not authorized:
                 response = JSONResponse(
                     {"detail": "Unauthorized"}, 401, headers={"WWW-Authenticate": "Bearer"}
                 )
@@ -74,13 +82,17 @@ class AuthAndLimits:
                 event.setdefault("headers", []).append((b"cache-control", b"no-store"))
             await send(event)
 
-        await self.app(scope, replay, secure_send)
+        scope_token = request_scopes.set(permissions)
+        try:
+            await self.app(scope, replay, secure_send)
+        finally:
+            request_scopes.reset(scope_token)
 
 
 def create_app(settings=None):
     settings = settings or Settings()
     store = Store(settings)
-    mcp = FastMCP(
+    mcp = ScopedMailMCP(
         "VPS Mail",
         stateless_http=True,
         json_response=True,
@@ -153,7 +165,11 @@ def create_app(settings=None):
         redoc_url=None,
     )
     app.state.store = store
-    app.add_middleware(AuthAndLimits, key=settings.api_key.get_secret_value())
+    app.add_middleware(
+        AuthAndLimits,
+        key=settings.api_key.get_secret_value(),
+        mcp_directory=settings.mcp_credentials_directory,
+    )
 
     @app.exception_handler(ServiceError)
     async def service_error(request, exc):
