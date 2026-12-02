@@ -77,7 +77,7 @@ async def test_mail_mcp_credentials_have_independent_scopes_and_revocation(fixtu
     async with app.router.lifespan_context(app):
         async with session(transport, reader) as client:
             assert {t.name for t in (await client.list_tools()).tools} == {
-                "get_email_status", "list_emails", "list_domains",
+                "get_email_status", "list_emails", "page_emails", "list_domains",
             }
             assert not (await client.call_tool("list_domains", {})).isError
             assert (await client.call_tool("send_email", {"message": MESSAGE})).isError

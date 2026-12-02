@@ -3,6 +3,7 @@ from email import policy
 from email.parser import BytesParser
 from email.utils import formataddr, parseaddr
 from typing import Annotated
+from uuid import UUID
 
 from pydantic import (
     BaseModel,
@@ -76,6 +77,12 @@ class DomainUpdate(BaseModel):
     enabled: bool
     google_verified: bool = False
     notes: str = Field(default="", max_length=2000)
+
+
+class QueuePageCursor(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    created_at: float = Field(allow_inf_nan=False)
+    id: UUID
 
 
 MAX_MIME_BYTES = 5 * 1024 * 1024
