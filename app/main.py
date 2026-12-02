@@ -8,13 +8,15 @@ from typing import Annotated, Any
 from fastapi import FastAPI, Header, Query
 from fastapi.responses import JSONResponse
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
+from pydantic import Field
 from pymysql import MySQLError
 
 from app.config import Settings
 from app.delivery import worker
 from app.mailgun import load_send_keys, permits_send, register_mailgun
-from app.models import DomainUpdate, Message, RawMessage
+from app.models import DomainUpdate, Message, QueuePageCursor, RawMessage
 from app.store import ServiceError, Store
 
 
@@ -109,13 +111,31 @@ def create_app(settings=None):
 
     @mcp.tool(annotations={"readOnlyHint": True})
     def get_email_status(id: str) -> dict[str, Any]:
-        """Check queue/delivery status. Sent means Google accepted SMTP, not inbox delivery."""
-        return store.get(id)
+        """Read delivery status by Nailgun queue UUID. A sent status means the SMTP relay accepted it."""
+        try:
+            return store.get(id)
+        except ServiceError as error:
+            if error.status != 404:
+                raise
+            raise ToolError(
+                "MESSAGE_NOT_FOUND. Use the queue id from page_emails, list_emails or the enqueue response."
+            ) from error
 
     @mcp.tool(annotations={"readOnlyHint": True})
-    def list_emails(limit: int = 50) -> list[dict[str, Any]]:
-        """List recent email delivery metadata, excluding bodies."""
+    def list_emails(limit: Annotated[int, Field(ge=1, le=100)] = 50) -> list[dict[str, Any]]:
+        """List the newest 1–100 queue entries as delivery metadata. Use page_emails to continue."""
         return store.list(limit)
+
+    @mcp.tool(annotations={"readOnlyHint": True})
+    def page_emails(
+        limit: Annotated[int, Field(ge=1, le=100)] = 50,
+        cursor: QueuePageCursor | None = None,
+    ) -> dict[str, Any]:
+        """Read queue and delivery metadata ordered by newest creation time and then queue ID.
+
+        Pass next_cursor back unchanged as cursor when has_more is true.
+        """
+        return store.page(limit, cursor)
 
     @mcp.tool(annotations={"readOnlyHint": True})
     def list_domains() -> list[dict[str, Any]]:

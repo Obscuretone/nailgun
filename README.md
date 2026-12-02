@@ -23,6 +23,8 @@ username `api` and the gateway key as password. Successful submissions return HT
 list of independent random keys. Those keys are scoped to the two POST
 submission routes on their configured domain.
 
+For MCP queue checks, pass the queue UUID to `get_email_status`. A `sent` result means the SMTP relay accepted the message. `list_emails` returns the newest 1–100 entries. For additional pages, use `page_emails` and pass its `next_cursor` back as `cursor` while `has_more` is true.
+
 Structured sending supports text, HTML, repeated recipients, reply-to,
 attachments and inline attachments. MIME sending accepts a multipart
 `message` file and repeated `to` elements. Use a configured sender domain.

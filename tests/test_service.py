@@ -278,6 +278,7 @@ async def test_mcp_protocol(settings, store):
                         "send_email",
                         "get_email_status",
                         "list_emails",
+                        "page_emails",
                         "list_domains",
                         "cancel_email",
                     }
