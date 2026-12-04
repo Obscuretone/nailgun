@@ -7,22 +7,23 @@ from typing import Annotated, Any
 
 from fastapi import FastAPI, Header, Query
 from fastapi.responses import JSONResponse
-from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from pymysql import MySQLError
 
 from app.config import Settings
 from app.delivery import worker
 from app.mailgun import load_send_keys, permits_send, register_mailgun
+from app.mcp_access import ScopedMailMCP, request_scopes, scopes_for
 from app.models import DomainUpdate, Message, RawMessage
 from app.store import ServiceError, Store
 
 
 class AuthAndLimits:
-    def __init__(self, app, key, mailgun_send_keys):
+    def __init__(self, app, key, mailgun_send_keys, mcp_directory):
         self.app = app
         self.key = key
         self.mailgun_send_keys = mailgun_send_keys
+        self.mcp_directory = mcp_directory
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -30,6 +31,8 @@ class AuthAndLimits:
         headers = dict(scope["headers"])
         response = None
         mailgun = scope["path"].startswith("/v3/")
+        permissions = frozenset()
+        is_mcp = scope["path"] == "/mcp" or scope["path"].startswith("/mcp/")
         if scope["path"] != "/healthz":
             raw = headers.get(b"authorization", b"").decode("latin1")
             candidate = raw[7:] if raw.lower().startswith("bearer ") else ""
@@ -41,8 +44,13 @@ class AuthAndLimits:
                     candidate = password if username == "api" else ""
                 except (ValueError, UnicodeError):
                     pass
-            if not (secrets.compare_digest(candidate.encode(), self.key.encode())
-                    or permits_send(self.mailgun_send_keys, scope, raw, candidate)):
+            if is_mcp:
+                permissions = scopes_for(self.mcp_directory, candidate)
+                authorized = bool(permissions)
+            else:
+                authorized = (secrets.compare_digest(candidate.encode(), self.key.encode())
+                              or permits_send(self.mailgun_send_keys, scope, raw, candidate))
+            if not authorized:
                 response = JSONResponse(
                     {"message": "Forbidden"} if mailgun else {"detail": "Unauthorized"}, 401,
                     headers={"WWW-Authenticate": 'Basic realm="Mailgun"' if mailgun else "Bearer"},
@@ -77,13 +85,17 @@ class AuthAndLimits:
                 event.setdefault("headers", []).append((b"cache-control", b"no-store"))
             await send(event)
 
-        await self.app(scope, replay, secure_send)
+        scope_token = request_scopes.set(permissions)
+        try:
+            await self.app(scope, replay, secure_send)
+        finally:
+            request_scopes.reset(scope_token)
 
 
 def create_app(settings=None):
     settings = settings or Settings()
     store = Store(settings)
-    mcp = FastMCP(
+    mcp = ScopedMailMCP(
         "VPS Mail",
         stateless_http=True,
         json_response=True,
@@ -159,6 +171,7 @@ def create_app(settings=None):
     app.add_middleware(
         AuthAndLimits, key=settings.api_key.get_secret_value(),
         mailgun_send_keys=load_send_keys(settings.mailgun_send_keys_file),
+        mcp_directory=settings.mcp_credentials_directory,
     )
 
     @app.exception_handler(ServiceError)
