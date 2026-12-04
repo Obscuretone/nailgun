@@ -42,6 +42,8 @@ python -m app.mcp_access --directory /etc/vps-mail/mcp-credentials \
 
 The command writes the bearer to a new mode-0600 file and prints its credential ID. Keep the token in the client's secret store. The server stores only the digest-derived ID and metadata. To revoke that credential for subsequent requests, run `python -m app.mcp_access --directory /etc/vps-mail/mcp-credentials revoke <credential-id>`. Revocation takes effect without restarting the service.
 
+For MCP queue checks, pass the queue UUID to `get_email_status`. A `sent` result means the SMTP relay accepted the message. `list_emails` returns the newest 1–100 entries. For additional pages, use `page_emails` and pass its `next_cursor` back as `cursor` while `has_more` is true.
+
 ## Local submissions and WordPress
 
 On Linux, the local broker uses Unix socket peer credentials to verify the operating-system account. Configure the allowed users and sender domains in the broker configuration. Install `integrations/sendmail.py` as `/usr/local/sbin/vps-sendmail` and grant submission socket access only to authorized accounts. Set `NAILGUN_SENDMAIL_SOCKET` if the broker listens at a custom path. The `--check` option validates a submission without queuing it.

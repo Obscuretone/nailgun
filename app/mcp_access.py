@@ -11,7 +11,7 @@ from pathlib import Path
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 
-READ_TOOLS = frozenset({"get_email_status", "list_emails", "list_domains"})
+READ_TOOLS = frozenset({"get_email_status", "list_emails", "page_emails", "list_domains"})
 DELIVERY_TOOLS = frozenset({"send_email", "cancel_email"})
 SCOPES = frozenset({"read", "delivery"})
 request_scopes: ContextVar[frozenset[str]] = ContextVar(

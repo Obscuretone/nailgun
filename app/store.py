@@ -6,7 +6,7 @@ from contextlib import contextmanager
 
 import pymysql
 
-from app.models import Message, RawMessage
+from app.models import Message, QueuePageCursor, RawMessage
 
 PUBLIC_MESSAGE_COLUMNS = (
     "id, message_id, domain, status, attempts, created_at, updated_at, next_attempt, error, accepted"
@@ -174,8 +174,31 @@ class Store:
     def list(self, limit=50):
         if not 1 <= limit <= 100:
             raise ServiceError(422, "Limit must be 1–100")
+        return self._recent(limit)
+
+    def page(self, limit: int, cursor: QueuePageCursor | None = None):
+        if not 1 <= limit <= 100:
+            raise ServiceError(422, "Limit must be 1–100")
+        rows = self._recent(limit + 1, cursor)
+        items = rows[:limit]
+        has_more = len(rows) > limit
+        return {
+            "items": items,
+            "has_more": has_more,
+            "next_cursor": (
+                {"created_at": items[-1]["created_at"], "id": items[-1]["id"]}
+                if has_more else None
+            ),
+        }
+
+    def _recent(self, limit: int, cursor: QueuePageCursor | None = None):
+        query = f"SELECT {PUBLIC_MESSAGE_COLUMNS} FROM messages"
+        params = (limit,)
+        if cursor is not None:
+            query += " WHERE created_at < %s OR (created_at = %s AND id < %s)"
+            params = (cursor.created_at, cursor.created_at, str(cursor.id), limit)
         with self.db() as db:
-            db.execute(f"SELECT {PUBLIC_MESSAGE_COLUMNS} FROM messages ORDER BY created_at DESC LIMIT %s", (limit,))
+            db.execute(query + " ORDER BY created_at DESC, id DESC LIMIT %s", params)
             return [self.public(row) for row in db.fetchall()]
 
     def cancel(self, identifier):
